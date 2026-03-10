@@ -1,0 +1,90 @@
+Soil eDNA analysis code
+2026/3/1
+# Set environment
+FWD_FILE="/path/to/your_fastq_file_1"
+REV_FILE="/path/to/your_fastq_file_2"
+OBI_DMS_NAME="your_DMS_name"
+NGS_FILTER="/path/to/your_ngsfilter"
+cd your_workspace_path
+
+# Import data
+obi import $FWD_FILE $OBI_DMS_NAME/reads1 
+obi import $REV_FILE $OBI_DMS_NAME/reads2
+obi import --ngsfilter-input $NGS_FILTER $OBI_DMS_NAME/ngsfilter
+
+# Assemble paired-end reads
+ obi alignpairedend \
+ -R $OBI_DMS_NAME/reads2 \
+  $OBI_DMS_NAME/reads1 $OBI_DMS_NAME/aligned_reads
+
+# Quality-filtered
+obi grep -p "sequence['score_norm'] > 0.8" \
+ $OBI_DMS_NAME/aligned_reads \
+ $OBI_DMS_NAME/good_sequences
+
+# Demultiplex
+obi ngsfilter -t $OBI_DMS_NAME/ngsfilter \
+ -u $OBI_DMS_NAME/unidentified_sequences \
+ $OBI_DMS_NAME/good_sequences \
+ $OBI_DMS_NAME/identified_sequences
+
+# Dereplicate & filter
+obi uniq -m sample \
+ $OBI_DMS_NAME/identified_sequences \
+ $OBI_DMS_NAME/dereplicated_sequences
+
+obi annotate -k COUNT -k MERGED_sample \
+ $OBI_DMS_NAME/dereplicated_sequences \
+ $OBI_DMS_NAME/cleaned_metadata_sequences
+
+# 12SV5: 80 bp, trnL: 60 bp
+obi grep -p "len(sequence)>=80 and sequence['COUNT']>=10" \
+ $OBI_DMS_NAME/cleaned_metadata_sequences \
+$OBI_DMS_NAME/denoised_sequences 
+
+# Clean
+obi clean --thread-count 32 \
+ -s MERGED_sample \
+ -r 0.5 \
+ -H $OBI_DMS_NAME/denoised_sequences \
+  $OBI_DMS_NAME/cleaned_sequences
+
+# Export csv file
+obi export \
+ --tab-output \
+ $OBI_DMS_NAME/cleaned_sequences > ~/obi.csv 
+
+# Export fasta file
+obi export \
+ --fasta-output \
+ $OBI_DMS_NAME/cleaned_sequences > ~/obi.fasta 
+
+# BLASTN
+module load ncbi-blast/2.16
+input_FILE="/path/to/your_fastq_file"
+blastn_FILE="/path/to/your_blastn_file"
+output_FILE="name/of/your_output_file"
+cd your_workspace_path
+
+# 12SV5
+blastn -query $input_FILE \
+ -db $blastn_FILE \
+ -outfmt "6 qaccver saccver qlen qstart qend sstart send evalue length pident qcovus nident mismatch gapopen gaps bitscore" \
+ -num_threads 20 \
+ -evalue 1e-5 \
+ -perc_identity 95 \
+ -qcov_hsp_perc 100 \
+ -out $output_FILE \
+ -num_alignments 50
+
+# TrnL_ch
+blastn -query $input_FILE \
+ -db $blastn_FILE \
+ -outfmt "6 qaccver saccver qlen qstart qend sstart send evalue length pident qcovus nident mismatch gapopen gaps bitscore" \
+ -num_threads 20 \
+ -evalue 1e-5 \
+ -perc_identity 90 \
+ -qcov_hsp_perc 80 \
+ -out $output_FILE \
+ -num_alignments 80
+
